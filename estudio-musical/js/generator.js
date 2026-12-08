@@ -227,15 +227,16 @@ export const LENGTHS = {
   larga: [['Intro', 4], ['Estrofa', 8], ['Estribillo', 8], ['Estrofa', 8], ['Estribillo', 8], ['Puente', 8], ['Estribillo', 8], ['Final', 4]],
 };
 
-export function generateSong({ genre = 'pop', key = 0, scale = null, bpm = null, length = 'normal', parts = { drums: true, bass: true, chords: true, lead: true, pad: true }, seed = Date.now() }) {
+export function generateSong({ genre = 'pop', key = 0, scale = null, bpm = null, length = 'normal', parts = { drums: true, bass: true, chords: true, lead: true, pad: true }, seed = Date.now(), structure = null }) {
   const g = GENRES[genre], r = rng(seed);
   scale = scale || g.scale;
   const p = newProject(g.name + ' en ' + NOTE_NAMES[key] + (scale === 'major' ? '' : 'm'));
   p.bpm = bpm || g.bpm; p.key = key; p.scale = scale; p.swing = g.swing || 0;
   const degs = r.pick(g.prog), chords = chordsFor(key, scale, degs, g), chordsB = chordsFor(key, scale, r.pick(g.prog), g);
   p.chords = chords.map(c => c.name);
-  const secs = LENGTHS[length] || LENGTHS.normal; let bar = 0;
-  p.sections = secs.map(([name, len]) => { const s = { name, start: bar, bars: len }; bar += len; return s; });
+  const secs = structure || LENGTHS[length] || LENGTHS.normal; let bar = 0;
+  p.sections = secs.map(([name, len, block]) => { const s = { name, start: bar, bars: len }; if (block != null) s.block = block; bar += len; return s; });
+  p.harm = { A: chords.map(c => c.pcs), B: chordsB.map(c => c.pcs) };
   p.bars = bar;
   let ti = 0;
   const add = (type, o) => { const t = newTrack(type, o, ti++); t.patterns = []; p.tracks.push(t); return t; };

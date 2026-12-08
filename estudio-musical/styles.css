@@ -385,3 +385,16 @@ body.has-player #view-create { padding-bottom: 76px; }
 }
 body.has-player #toast { bottom: 92px; }
 @media (max-width: 900px) { body.has-player #toast { bottom: 128px; } }
+
+/* selector de cantantes */
+.voices { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
+.vgroups { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vg { display: flex; flex-direction: column; gap: 6px; }
+.vgh { font-size: 12px; font-weight: 800; color: var(--muted); }
+.vchip { display: flex; text-align: left; border: 1px solid var(--line2); background: var(--panel2); border-radius: 10px; padding: 7px 10px; color: var(--text); }
+.vchip span { display: flex; flex-direction: column; } .vchip b { font-size: 13.5px; } .vchip small { color: var(--muted); font-size: 11px; line-height: 1.25; }
+.vchip:hover { border-color: var(--accent); }
+.vchip.on { border-color: var(--accent); background: rgba(255,122,89,.12); box-shadow: 0 0 0 1px var(--accent) inset; }
+.clabel .vchip { padding: 3px 10px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+img.cover { object-fit: cover; }
+@media (max-width: 640px) { .vchip small { display: none; } }

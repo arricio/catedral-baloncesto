@@ -5,9 +5,8 @@ Aplicación web (móvil y portátil, instalable como app) para crear canciones a
 ## Crear (pantalla principal)
 - **Sencillo**: describe la canción («una salsa alegre sobre la playa, voz femenina») y pulsa **Crear**.
 - **Personalizado**: pega o escribe tu letra (`[verse]`, `[chorus]`, `[bridge]`), o pulsa «✨ Escribir letra por mí»; elige estilo, título y duración.
-- **Motores**:
-  - **☁️ IA con voz**: usa el modelo abierto ACE-Step en Hugging Face (gratis). Canta la letra. Sin cuentas ni tokens: depende del cupo gratuito del servidor, así que a veces hay cola.
-  - **⚡ Rápido**: compone, arregla y mezcla una versión instrumental en el propio dispositivo, sin conexión.
+- **Cantantes Acorde (propios, gratis y sin conexión)**: la app escribe la letra en español, la divide en sílabas con pronunciación de España, inventa la melodía sobre los acordes y la canta con un sintetizador de voz por formantes hecho a mano. 8 voces: Lucía, Carmen, Alba y Rocío (mujeres); Javier, Manuel, Antonio y Dani (hombres). Arreglos: solista, solista con coros, dúo (hombre y mujer) o coro completo. Pulsa una voz para oírla.
+- **Voz IA en la nube (opcional)**: modelo abierto ACE-Step 1.5 en Hugging Face, gratis y sin cuentas; voz más realista, depende del cupo gratuito del servidor.
 - **Mis canciones**: biblioteca con portada, reproductor, descarga, «me gusta», nueva versión, ver letra y **Abrir en el estudio** para editarla, hacer un remix o un cover.
 
 ## Estudio

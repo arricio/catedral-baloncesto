@@ -2,7 +2,8 @@
 import { h, toast, uid, fmtTime, download, safeName, rng, deepClone } from './util.js';
 import { DB, newProject } from './state.js';
 import { GENRES } from './generator.js';
-import { interpret, cloudSong, localSong, friendlyError } from './ai.js';
+import { interpret, cloudSong, cloudCreate, localSong, friendlyError } from './ai.js';
+import { VOICES, ARRANGE, singVoice, lineSyllables } from './singer.js';
 import { localLyrics } from './lyrics.js';
 import { menu, confirmBox, promptBox, modal } from './ui-common.js';
 
@@ -10,7 +11,7 @@ let app, root, listEl;
 const jobs = new Map();
 const urls = new Map();
 const f = {
-  mode: localStorage.getItem('acorde-modo') || 'simple', engine: localStorage.getItem('acorde-motor') || 'cloud',
+  mode: localStorage.getItem('acorde-modo') || 'simple', engine: localStorage.getItem('acorde-motor2') || 'local', voice: localStorage.getItem('acorde-voz') || 'auto', second: localStorage.getItem('acorde-voz2') || 'auto', arrange: localStorage.getItem('acorde-arreglo') || 'coros',
   prompt: '', title: '', lyrics: '', style: '', instrumental: false, duration: 90, versions: 1,
 };
 let songs = [];
@@ -58,8 +59,9 @@ export function renderCreate() {
     h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: f.instrumental, onchange: e => { f.instrumental = e.target.checked; if (f.mode === 'custom') renderCreate(); } }), h('span', {}), 'Instrumental (sin voz)'),
     h('label', { class: 'mini' }, 'Duración ', h('select', { onchange: e => (f.duration = +e.target.value) }, ...[[30, '30 s'], [60, '1 min'], [90, '1:30'], [120, '2 min'], [180, '3 min'], [240, '4 min']].map(([v, l]) => h('option', { value: v, selected: v === f.duration }, l))))));
   panel.append(h('div', { class: 'engine' },
-    h('button', { class: 'eng' + (f.engine === 'cloud' ? ' on' : ''), onclick: () => { f.engine = 'cloud'; localStorage.setItem('acorde-motor', 'cloud'); renderCreate(); } }, h('b', {}, '☁️ IA con voz'), h('small', {}, 'Gratis · canta tu letra · con internet')),
-    h('button', { class: 'eng' + (f.engine === 'local' ? ' on' : ''), onclick: () => { f.engine = 'local'; localStorage.setItem('acorde-motor', 'local'); renderCreate(); } }, h('b', {}, '⚡ Rápido'), h('small', {}, 'Gratis · instrumental · sin conexión'))));
+    h('button', { class: 'eng' + (f.engine === 'local' ? ' on' : ''), onclick: () => { f.engine = 'local'; localStorage.setItem('acorde-motor2', 'local'); renderCreate(); } }, h('b', {}, '🎤 Cantantes Acorde'), h('small', {}, 'Gratis · sin conexión · 8 voces')),
+    h('button', { class: 'eng' + (f.engine === 'cloud' ? ' on' : ''), onclick: () => { f.engine = 'cloud'; localStorage.setItem('acorde-motor2', 'cloud'); renderCreate(); } }, h('b', {}, '☁️ Voz IA en la nube'), h('small', {}, 'Gratis · más realista · con internet'))));
+  if (f.engine === 'local' && !f.instrumental) panel.append(voicePicker());
   panel.append(h('div', { class: 'crow' }, h('label', { class: 'mini' }, 'Versiones ', h('select', { onchange: e => (f.versions = +e.target.value) }, ...[1, 2].map(n => h('option', { value: n, selected: n === f.versions }, n))))));
   panel.append(h('button', { class: 'btn primary big create-btn', onclick: () => create() }, '🎵 Crear'));
 
@@ -67,6 +69,38 @@ export function renderCreate() {
   const side = h('div', { class: 'cside' }, h('div', { class: 'shead' }, h('h2', {}, 'Mis canciones'), h('span', { class: 'muted small' }, songs.length ? songs.length + (songs.length === 1 ? ' canción' : ' canciones') : '')), listEl);
   root.append(h('div', { class: 'create' }, panel, side));
   renderList();
+}
+
+const blobUrl = (k, b) => { if (!urls.has(k)) urls.set(k, URL.createObjectURL(b)); return urls.get(k); };
+const singers = s => { if (!s.voices || s.instrumental) return ''; const v = s.voices, n = k => VOICES[k]?.name || k; return v.arrange === 'duo' ? n(v.main) + ' y ' + n(v.second) : n(v.main) + (v.arrange === 'coros' ? ' + coros' : v.arrange === 'coro' ? ' + coro' : ''); };
+
+// ---------- selector de cantantes ----------
+let demoSrc = null;
+async function demoVoice(k) {
+  const ctx = await app.engine.ensure(); try { demoSrc?.stop(); } catch (e) { /* */ }
+  const V = VOICES[k], c = Math.round((V.lo + V.hi) / 2), sylL = lineSyllables('hola, así canto yo, la la la'), steps = [0, 0, 4, 2, 4, 2, 2, 7, 4, 2];
+  const notes = [c - 3, c - 1, c, c + 2, c, c - 1, c + 4, c + 2, c, c - 3];
+  let t = 0.15; const ev = sylL.map((syl, i) => { const d = i === sylL.length - 1 ? 0.9 : 0.24 + (steps[i] === 4 ? 0.12 : 0); const e = { t0: t, t1: t + d, midi: notes[i % notes.length], syl }; t += d + 0.02; return e; });
+  const data = singVoice(ev, { voice: k, sr: ctx.sampleRate, dur: t + 0.4, seed: 7 });
+  const b = ctx.createBuffer(1, data.length, ctx.sampleRate); b.copyToChannel(data, 0);
+  const src = ctx.createBufferSource(), g = ctx.createGain(); g.gain.value = 0.7; src.buffer = b; src.connect(g).connect(ctx.destination); src.start(); demoSrc = src;
+}
+function voicePicker() {
+  const chip = (k, slot) => {
+    const on = (slot === 2 ? f.second : f.voice) === k;
+    return h('button', { class: 'vchip' + (on ? ' on' : ''), title: k === 'auto' ? 'La app elige según el estilo' : VOICES[k].desc + ' · pulsa para oírla', onclick: () => {
+      if (slot === 2) { f.second = k; localStorage.setItem('acorde-voz2', k); } else { f.voice = k; localStorage.setItem('acorde-voz', k); }
+      renderCreate(); if (k !== 'auto') demoVoice(k);
+    } }, k === 'auto' ? '✨ Automático' : h('span', {}, h('b', {}, VOICES[k].name), h('small', {}, VOICES[k].desc)));
+  };
+  const group = (slot) => h('div', { class: 'vgroups' },
+    h('div', { class: 'vg' }, h('span', { class: 'vgh' }, '👩 Mujeres'), ...Object.keys(VOICES).filter(k => VOICES[k].g === 'f').map(k => chip(k, slot))),
+    h('div', { class: 'vg' }, h('span', { class: 'vgh' }, '👨 Hombres'), ...Object.keys(VOICES).filter(k => VOICES[k].g === 'm').map(k => chip(k, slot))));
+  return h('div', { class: 'voices' },
+    h('div', { class: 'clabel row' }, h('span', {}, f.arrange === 'duo' ? 'Primera voz' : 'Cantante'), h('span', { class: 'grow' }), chip('auto', 1)),
+    group(1),
+    h('label', { class: 'mini' }, 'Arreglo de voces ', h('select', { onchange: e => { f.arrange = e.target.value; localStorage.setItem('acorde-arreglo', f.arrange); renderCreate(); } }, ...Object.entries(ARRANGE).map(([k, l]) => h('option', { value: k, selected: k === f.arrange }, l)))),
+    f.arrange === 'duo' ? h('div', {}, h('div', { class: 'clabel row' }, h('span', {}, 'Segunda voz'), h('span', { class: 'grow' }), chip('auto', 2)), group(2)) : null);
 }
 
 async function writeLyrics(prompt) {
@@ -91,7 +125,7 @@ export function coverArt(cv, seed, emoji) {
 }
 
 function songCard(s) {
-  const cv = h('canvas', { width: 160, height: 160, class: 'cover' }); coverArt(cv, s.seed, GENRES[s.genre]?.emoji);
+  const cv = s.cover ? h('img', { class: 'cover', src: blobUrl(s.id + ':c', s.cover), alt: '' }) : h('canvas', { width: 160, height: 160, class: 'cover' }); if (!s.cover) coverArt(cv, s.seed, GENRES[s.genre]?.emoji);
   const job = jobs.get(s.id);
   const status = h('div', { class: 'sstatus' });
   if (s.status === 'gen') {
@@ -106,8 +140,8 @@ function songCard(s) {
   const card = h('div', { class: 'scard' + (app.player?.cur === s.id ? ' cur' : ''), 'data-song': s.id },
     h('div', { class: 'cwrap', onclick: () => ready && app.player.play(s) }, cv, ready ? h('span', { class: 'pbtn', html: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>' }) : null),
     h('div', { class: 'sinfo' },
-      h('div', { class: 'stitle' }, s.title || 'Sin título', s.engine === 'local' ? h('span', { class: 'tag' }, 'instrumental') : s.instrumental ? h('span', { class: 'tag' }, 'instrumental') : h('span', { class: 'tag ai' }, 'con voz')),
-      h('div', { class: 'sstyle' }, (GENRES[s.genre]?.name || '') + ' · ' + (s.prompt || s.tags || '').slice(0, 90)),
+      h('div', { class: 'stitle' }, s.title || 'Sin título', s.instrumental ? h('span', { class: 'tag' }, 'instrumental') : h('span', { class: 'tag ai' }, 'con voz')),
+      h('div', { class: 'sstyle' }, [GENRES[s.genre]?.name, singers(s), (s.prompt || s.tags || '').slice(0, 90)].filter(Boolean).join(' · ')),
       ready ? h('div', { class: 'smeta' }, fmtTime(s.dur || 0) + ' · ' + new Date(s.created).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })) : null,
       status),
     h('div', { class: 'sacts' },
@@ -144,11 +178,10 @@ async function create() {
   const it = interpret(text + ' ' + (simple ? '' : f.lyrics.slice(0, 200)), { instrumental: f.instrumental });
   let title = simple ? '' : f.title.trim(), lyrics = simple ? '' : f.lyrics.trim();
   const engine = f.engine;
-  if (!f.instrumental && engine === 'cloud' && !lyrics) { const r = await writeLyrics(text); lyrics = r.lyrics; title = title || r.title; }
+  if (!f.instrumental && !lyrics && !(engine === 'cloud' && simple)) { const r = await writeLyrics(text); lyrics = r.lyrics; title = title || r.title; }
   if (!title) title = localLyrics(text, Date.now()).title;
-  if (engine === 'local' && !f.instrumental) toast('El modo rápido crea la versión instrumental. Para que cante la letra, usa «IA con voz».');
   for (let v = 0; v < f.versions; v++) {
-    const s = { id: uid(), title: f.versions > 1 ? title + ' (v' + (v + 1) + ')' : title, prompt: text, styleText: simple ? '' : f.style, tags: it.tags, genre: it.genre, bpm: it.bpm, lyrics: f.instrumental ? '' : lyrics, instrumental: f.instrumental || engine === 'local', duration: f.duration, seed: (Math.random() * 1e9) | 0, created: Date.now(), status: 'gen', engine };
+    const s = { id: uid(), title: f.versions > 1 ? title + ' (v' + (v + 1) + ')' : title, prompt: text, styleText: simple ? '' : f.style, tags: it.tags, genre: it.genre, bpm: it.bpm, lyrics: f.instrumental ? '' : lyrics, instrumental: f.instrumental, simple: simple && engine === 'cloud', voice: f.voice, second: f.second, arrange: f.arrange, duration: f.duration, seed: (Math.random() * 1e9) | 0, created: Date.now(), status: 'gen', engine };
     songs.unshift(s); run(s, engine);
   }
   renderList();
@@ -156,19 +189,22 @@ async function create() {
 }
 
 async function run(s, engine) {
-  s.engine = engine; s.status = 'gen'; s.err = null; if (engine === 'local') s.instrumental = true;
+  s.engine = engine; s.status = 'gen'; s.err = null;
   const ctrl = new AbortController(), job = { p: 0.02, t: engine === 'cloud' ? 'Conectando con la IA…' : 'Componiendo…', ctrl };
   jobs.set(s.id, job); await DB.putSong(stripForDb(s)); renderList();
   const upd = (p, t) => { job.p = p; if (t) job.t = t; const card = listEl?.querySelector(`[data-song="${s.id}"]`); if (card) { const i = card.querySelector('.progress i'); if (i) i.style.width = Math.round(p * 100) + '%'; const tt = card.querySelector('[data-jt]'); if (tt) tt.textContent = job.t; } };
   try {
-    if (engine === 'cloud') {
-      upd(0.03, 'Conectando con la IA…');
-      const blob = await cloudSong({ tags: s.tags + (s.instrumental ? ', instrumental' : ''), lyrics: s.instrumental ? '[instrumental]' : s.lyrics, duration: s.duration, onProgress: upd, signal: ctrl.signal });
-      s.blob = blob; s.dur = await durationOf(blob);
+    if (engine === 'cloud' && s.simple) {
+      const r = await cloudCreate({ description: s.prompt, instrumental: s.instrumental, duration: s.duration, onProgress: upd, signal: ctrl.signal });
+      s.blob = r.blob; s.dur = await durationOf(r.blob); if (r.cover) s.cover = r.cover;
+      if (r.title) s.title = r.title; if (r.lyrics) s.lyrics = r.lyrics; if (r.tags) s.tags = r.tags;
+    } else if (engine === 'cloud') {
+      s.blob = await cloudSong({ tags: [s.styleText, s.tags].filter(Boolean).join(', ') + (s.instrumental ? ', instrumental' : ''), lyrics: s.instrumental ? '[Instrumental]' : s.lyrics, duration: s.duration, onProgress: upd, signal: ctrl.signal });
+      s.dur = await durationOf(s.blob);
     } else {
-      upd(0.3, 'Componiendo y mezclando…');
-      const r = await localSong({ prompt: s.prompt || s.tags, seed: s.seed });
-      s.blob = r.blob; s.dur = r.duration; s.project = r.project; s.genre = r.genre;
+      const auto = v => (v && v !== 'auto' ? v : null);
+      const r = await localSong({ prompt: [s.prompt, s.styleText].filter(Boolean).join(' '), seed: s.seed, lyrics: s.lyrics, instrumental: s.instrumental, duration: s.duration, voice: auto(s.voice), second: auto(s.second), arrange: s.arrange, onProgress: upd });
+      s.blob = r.blob; s.dur = r.duration; s.project = r.project; s.genre = r.genre; s.vocal = r.vocal || null; s.voices = r.voices || null;
     }
     s.status = 'ok';
     toast('🎵 «' + s.title + '» está lista');
@@ -180,7 +216,9 @@ const stripForDb = s => ({ ...s });
 async function durationOf(blob) { try { const ctx = await app.engine.ensure(); const b = await ctx.decodeAudioData(await blob.arrayBuffer()); return b.duration; } catch (e) { return 0; } }
 
 async function openInStudio(s) {
-  if (s.project) { const p = deepClone(s.project); p.id = uid(); p.name = s.title; await app.openProject(p, true); app.setView('song'); toast('Abierta en el estudio: cambia lo que quieras.'); return; }
+  if (s.project) { const p = deepClone(s.project); p.id = uid(); p.name = s.title; await app.openProject(p, true);
+    if (s.vocal) { const ctx = await app.engine.ensure(), vb = await ctx.decodeAudioData(await s.vocal.arrayBuffer()); const id = await app.store.addAsset(vb, 'Voces · ' + s.title, 'rec', {}); app.placeAudio(id, null, { name: 'Voces', start: 0 }); }
+    app.setView('song'); toast('Abierta en el estudio: cambia lo que quieras.'); return; }
   const p = newProject(s.title); p.bpm = s.bpm || 110;
   await app.openProject(p, true);
   const ctx = await app.engine.ensure(), buf = await ctx.decodeAudioData(await s.blob.arrayBuffer());
@@ -212,7 +250,7 @@ export function makePlayer(el) {
   P.play = s => {
     if (!s.blob) return; app.engine.stop(true);
     if (!urls.has(s.id)) urls.set(s.id, URL.createObjectURL(s.blob));
-    if (P.cur !== s.id) { audio.src = urls.get(s.id); P.cur = s.id; coverArt(cv, s.seed, GENRES[s.genre]?.emoji); title.textContent = s.title; sub.textContent = GENRES[s.genre]?.name || ''; }
+    if (P.cur !== s.id) { audio.src = urls.get(s.id); P.cur = s.id; if (s.cover) { const im = new Image(); im.onload = () => cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); im.src = blobUrl(s.id + ':c', s.cover); } else coverArt(cv, s.seed, GENRES[s.genre]?.emoji); title.textContent = s.title; sub.textContent = GENRES[s.genre]?.name || ''; }
     audio.play().catch(() => {}); el.classList.add('on'); document.body.classList.add('has-player');
     listEl?.querySelectorAll('.scard').forEach(c => c.classList.toggle('cur', c.dataset.song === s.id));
   };

@@ -2,6 +2,8 @@
 import { Client } from '@gradio/client';
 import { GENRES, generateSong } from './generator.js';
 import { renderSong, encodeWav } from './engine.js';
+import { impulse } from './instruments.js';
+import { VOICES as SINGERS, pickVoices, parseLyrics, planVocals, harmonize, singVoice, toEvents } from './singer.js';
 
 // ---------- interpretar la descripción ----------
 const GENRE_WORDS = [
@@ -42,22 +44,92 @@ export function interpret(prompt, { instrumental = false } = {}) {
   return { genre, bpm, scale, tags: tags.join(', ') };
 }
 
-// ---------- IA en la nube (ACE-Step en Hugging Face, gratis) ----------
-const SPACE = 'ACE-Music/ACE-Step';
-let clientP = null;
-async function client() {
-  if (!clientP) clientP = Client.connect(SPACE, { events: ['data', 'status'] }).catch(e => { clientP = null; throw e; });
-  return clientP;
+// ---------- IA en la nube (ACE-Step 1.5 XL en Hugging Face, gratis y sin cuenta) ----------
+const JAM = 'victor/ace-step-jam';      // describe → letra, estilo, portada y canción (modelo XL)
+const OLD = 'ACE-Music/ACE-Step';       // reserva: modelo clásico
+const clients = new Map();
+function client(space) {
+  if (!clients.has(space)) clients.set(space, Client.connect(space, { events: ['data', 'status'] }).catch(e => { clients.delete(space); throw e; }));
+  return clients.get(space);
 }
 export function friendlyError(e) {
   const t = String(e?.message || e || '');
-  if (/quota|exceeded|ZeroGPU|GPU|rate limit|too many/i.test(t)) return 'Se ha agotado el cupo gratuito de la IA por ahora. Espera un rato y vuelve a intentarlo, o hazla sin conexión.';
+  if (/quota|exceeded|ZeroGPU|GPU|rate limit|too many/i.test(t)) return 'Se ha agotado por hoy el cupo gratuito de la IA en este dispositivo. Vuelve a intentarlo más tarde, o hazla con el modo Rápido.';
   if (/sleep|paused|building|not found|404|503|502|fetch|NetworkError|connect|metadata/i.test(t)) return 'El servidor de IA no está disponible ahora mismo (puede estar arrancando). Inténtalo en unos minutos.';
   return t || 'Error desconocido de la IA';
 }
+const isQuota = e => /quota|exceeded|ZeroGPU|GPU|rate limit|too many/i.test(String(e?.message || e));
 
+async function runJob(job, { onProgress, signal, expect = 60 }) {
+  const cancel = () => { try { job.cancel(); } catch (e) { /* */ } }; signal?.addEventListener('abort', cancel, { once: true });
+  let sim = 0.03, t0 = Date.now(), msgTxt = 'Componiendo…';
+  const tick = setInterval(() => { const k = (Date.now() - t0) / 1000 / expect; sim = Math.max(sim, Math.min(0.95, 1 - Math.exp(-2.2 * k))); onProgress?.(sim, msgTxt); }, 700);
+  try {
+    for await (const msg of job) {
+      if (signal?.aborted) throw new Error('Cancelada');
+      if (msg.type === 'status') {
+        if (msg.stage === 'error') throw new Error(msg.message || 'Error en la IA');
+        if (msg.stage === 'pending' && msg.position > 0) { msgTxt = `En cola: ${msg.position + 1}º${msg.eta ? ` · ~${Math.round(msg.eta)} s` : ''}`; t0 = Date.now(); }
+        else if (msg.stage === 'pending' || msg.stage === 'generating') msgTxt = 'Componiendo…';
+        const pd = msg.progress_data?.find(d => d.progress != null || d.length); if (pd) sim = Math.max(sim, pd.progress ?? (pd.index + 1) / pd.length);
+        onProgress?.(sim, msgTxt);
+      } else if (msg.type === 'data') return msg.data;
+    }
+    throw new Error('La IA no devolvió resultado');
+  } finally { clearInterval(tick); signal?.removeEventListener('abort', cancel); }
+}
+const dataUrlBlob = async u => (await fetch(u)).blob();
+const fmtLyrics = l => (l || '').replace(/\[(verse|chorus|bridge|intro|outro|pre-chorus|instrumental)\]/gi, (m, w) => '[' + w[0].toUpperCase() + w.slice(1).toLowerCase() + ']');
+
+// Modo sencillo: la IA escribe la letra en español, elige el estilo, crea la portada y produce la canción
+export async function cloudCreate({ description, instrumental, duration, onProgress, signal }) {
+  const desc = description.trim() + (instrumental
+    ? '\n\nInstrumental: sin voz ni letra (usa solo [Instrumental]).'
+    : '\n\nIMPORTANT: write ALL the lyrics in Spanish from Spain (español de España), natural and singable, with rhymes. Title in Spanish. Add "spanish vocals" to the tags.');
+  onProgress?.(0.02, 'Conectando con la IA…');
+  try {
+    const c = await client(JAM);
+    onProgress?.(0.04, 'Escribiendo la letra…');
+    const d = await runJob(c.submit('/create', { description: desc, audio_duration: duration, seed: -1, community: false }), { onProgress, signal, expect: 70 });
+    const r = JSON.parse(typeof d?.[0] === 'string' ? d[0] : JSON.stringify(d?.[0] ?? d));
+    if (!r.audio) throw new Error('La IA no devolvió audio');
+    onProgress?.(0.98, 'Descargando…');
+    return { blob: await dataUrlBlob(r.audio), cover: r.thumbnail ? await dataUrlBlob(r.thumbnail) : null, title: r.title, tags: r.tags, lyrics: r.lyrics };
+  } catch (e) {
+    if (signal?.aborted || isQuota(e)) throw e;
+    console.warn('ace-step-jam /create falló; uso el modelo de reserva', e);
+    const it = interpret(description, { instrumental });
+    const blob = await cloudOld({ tags: it.tags, lyrics: instrumental ? '[instrumental]' : null, duration, onProgress, signal });
+    return { blob, cover: null };
+  }
+}
+
+// Modo personalizado: tu letra y tu estilo
 export async function cloudSong({ tags, lyrics, duration, onProgress, signal }) {
-  const c = await client();
+  onProgress?.(0.02, 'Conectando con la IA…');
+  try {
+    const c = await client(JAM);
+    const d = await runJob(c.submit('/generate', { prompt: tags, lyrics: fmtLyrics(lyrics) || '[Instrumental]', audio_duration: duration, infer_step: 8, guidance_scale: 7, seed: -1, lora_name_or_path: '', lora_weight: 0.8 }), { onProgress, signal, expect: 45 });
+    const u = typeof d?.[0] === 'string' ? d[0] : d?.[0]?.url;
+    if (!u) throw new Error('La IA no devolvió audio');
+    return await dataUrlBlob(u);
+  } catch (e) {
+    if (signal?.aborted || isQuota(e)) throw e;
+    console.warn('ace-step-jam /generate falló; uso el modelo de reserva', e);
+    return cloudOld({ tags, lyrics, duration, onProgress, signal });
+  }
+}
+
+// Canciones que comparte la comunidad (para la pantalla Inicio)
+export async function communityFeed() {
+  const c = await client(JAM);
+  const res = await c.predict('/community', {});
+  const raw = res?.data?.[0] ?? res?.data ?? res;
+  return JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw) || '[]');
+}
+
+async function cloudOld({ tags, lyrics, duration, onProgress, signal }) {
+  const c = await client(OLD);
   const api = await c.view_api().catch(() => null);
   let endpoint = '/__call__';
   if (api?.named_endpoints) {
@@ -66,24 +138,10 @@ export async function cloudSong({ tags, lyrics, duration, onProgress, signal }) 
     if (cand.length) endpoint = cand.sort((a, b) => a[1].parameters.length - b[1].parameters.length)[0][0];
   }
   const data = [duration, tags, lyrics || '[instrumental]', 60, 15, 'euler', 'apg', 10, null, 0.5, 0, 3, true, false, true, null, 0, 0, false, 0.5, null, 'none'];
-  const job = c.submit(endpoint, data);
-  const cancel = () => { try { job.cancel(); } catch (e) { /* */ } }; signal?.addEventListener('abort', cancel, { once: true });
-  let sim = 0; const tick = setInterval(() => { sim = Math.min(0.92, sim + (0.92 - sim) * 0.03); onProgress?.(sim, null); }, 800);
-  try {
-    for await (const msg of job) {
-      if (msg.type === 'status') {
-        if (msg.stage === 'error') throw new Error(msg.message || 'Error en la IA');
-        if (msg.stage === 'pending' && msg.queue && msg.position > 0) onProgress?.(sim, `En cola: posición ${msg.position + 1}${msg.eta ? ` · ~${Math.round(msg.eta)} s` : ''}`);
-        const pd = msg.progress_data?.find(d => d.progress != null || d.length); if (pd) { sim = Math.max(sim, pd.progress ?? (pd.index + 1) / pd.length); onProgress?.(sim, 'Componiendo…'); }
-      } else if (msg.type === 'data') {
-        const f = findFile(msg.data); if (!f) throw new Error('La IA no devolvió audio');
-        const res = await fetch(f.url);
-        if (!res.ok) throw new Error('No se pudo descargar la canción');
-        onProgress?.(1, 'Lista'); return await res.blob();
-      }
-    }
-    throw new Error('La IA no devolvió resultado');
-  } finally { clearInterval(tick); signal?.removeEventListener('abort', cancel); }
+  const out = await runJob(c.submit(endpoint, data), { onProgress, signal, expect: 60 });
+  const f = findFile(out); if (!f) throw new Error('La IA no devolvió audio');
+  const res = await fetch(f.url); if (!res.ok) throw new Error('No se pudo descargar la canción');
+  return res.blob();
 }
 function findFile(d) {
   const st = [d];
@@ -91,12 +149,84 @@ function findFile(d) {
   return null;
 }
 
-// ---------- motor propio, sin conexión ----------
-export async function localSong({ prompt, seed }) {
+// ---------- motor propio, sin conexión (con cantantes propios) ----------
+const SEC = { verse: 'Estrofa', chorus: 'Estribillo', bridge: 'Puente' };
+const wait = () => new Promise(r => setTimeout(r, 0));
+export async function localSong({ prompt, seed, lyrics = '', instrumental = true, duration = 120, voice = null, second = null, arrange = null, onProgress }) {
   const it = interpret(prompt, { instrumental: true });
-  const length = /corta|breve/i.test(prompt) ? 'corta' : /larga/i.test(prompt) ? 'larga' : 'normal';
   const key = (seed >>> 3) % 12;
-  const p = generateSong({ genre: it.genre, key, scale: it.scale, bpm: it.bpm, length, seed });
-  const buf = await renderSong(p, new Map());
-  return { project: p, blob: encodeWav(buf, 16), duration: buf.duration, genre: it.genre };
+  const blocks = instrumental ? [] : parseLyrics(lyrics);
+  if (!blocks.length) {
+    const length = duration <= 60 ? 'corta' : duration >= 200 ? 'larga' : 'normal';
+    onProgress?.(0.2, 'Componiendo y mezclando…');
+    const p = generateSong({ genre: it.genre, key, scale: it.scale, bpm: it.bpm, length, seed });
+    const buf = await renderSong(p, new Map());
+    return { project: p, blob: encodeWav(buf, 16), duration: buf.duration, genre: it.genre };
+  }
+  // estructura según la letra y la duración elegida
+  const barSec = 240 / it.bpm, target = Math.max(12, Math.round(duration / barSec));
+  const struct = [['Intro', 4]]; let total = 8;
+  blocks.forEach((b, i) => { const bb = Math.min(16, Math.max(8, Math.ceil(b.lines.length / 4) * 8)); if (struct.length > 1 && total + bb > target) return; struct.push([SEC[b.type], bb, i]); total += bb; });
+  if (struct.length === 1) { const i = Math.max(0, blocks.findIndex(b => b.type === 'chorus')); struct.push([SEC[blocks[i].type], 8, i]); }
+  struct.push(['Final', 4]);
+  const pv = pickVoices(prompt, it.genre, seed);
+  const main = voice || pv.main, arr = arrange || pv.arrange;
+  let sec = second || pv.second; if (sec === main) sec = SINGERS[main].g === 'f' ? 'javier' : 'lucia';
+  const p = generateSong({ genre: it.genre, key, scale: it.scale, bpm: it.bpm, seed, structure: struct });
+  const lead = p.tracks.find(t => t.name === 'Melodía'); if (lead) lead.mute = true;
+  onProgress?.(0.08, 'Componiendo la melodía de la voz…');
+  const lines = planVocals(p, blocks, { voice: main, seed });
+  // reparto de voces según el arreglo
+  const shift = (a, b) => { const d = (SINGERS[b].lo + SINGERS[b].hi) / 2 - (SINGERS[a].lo + SINGERS[a].hi) / 2; return Math.abs(d) >= 8 ? Math.sign(d) * 12 : 0; };
+  const same = g => Object.keys(SINGERS).filter(k => SINGERS[k].g === g && k !== main);
+  const parts = {}; const add = (v, notes, o = {}) => { const k = v + (o.tag || ''); (parts[k] ||= { voice: v, notes: [], gain: o.gain ?? 1, pan: o.pan ?? 0, detune: o.detune || 0, delay: o.delay || 0 }).notes.push(...notes); };
+  let verseN = 0;
+  for (const ln of lines) {
+    const isCh = ln.type === 'chorus';
+    if (ln.li === 0 && ln.type === 'verse') verseN++;
+    if (arr === 'duo') {
+      const who = isCh || ln.type === 'bridge' ? main : verseN % 2 ? main : sec;
+      add(who, who === main ? ln.notes : ln.notes.map(n => ({ ...n, midi: n.midi + shift(main, sec) })));
+      if (isCh) add(sec, harmonize(ln.notes, p, 2).map(n => ({ ...n, midi: n.midi + shift(main, sec) })), { gain: 0.75, pan: 0.25 });
+    } else {
+      add(main, ln.notes);
+      if ((arr === 'coros' && isCh) || arr === 'coro') {
+        const b1 = same(SINGERS[main].g)[seed % 3], b2 = same(SINGERS[main].g)[(seed + 1) % 3];
+        add(b1, harmonize(ln.notes, p, 2), { gain: 0.42, pan: -0.45, tag: 'h' });
+        add(b2, ln.notes, { gain: 0.32, pan: 0.45, detune: 0.08, delay: 0.012, tag: 'u' });
+        if (arr === 'coro') { add(sec, ln.notes.map(n => ({ ...n, midi: n.midi + shift(main, sec) })), { gain: 0.5, pan: 0.2, tag: 'o' }); add(b1, harmonize(ln.notes, p, -3), { gain: 0.3, pan: 0.6, tag: 'l' }); }
+      }
+    }
+  }
+  onProgress?.(0.15, 'Tocando la base…');
+  const instr = await renderSong(p, new Map());
+  const sr = instr.sampleRate, dur = instr.duration, list = Object.values(parts);
+  const rendered = [];
+  for (let i = 0; i < list.length; i++) {
+    onProgress?.(0.45 + 0.35 * (i / list.length), `Cantando: ${SINGERS[list[i].voice].name}…`); await wait();
+    const pt = list[i];
+    rendered.push({ ...pt, data: singVoice(toEvents(pt.notes, p), { voice: pt.voice, sr, dur, seed: seed + i * 17, detune: pt.detune, delay: pt.delay }) });
+  }
+  onProgress?.(0.85, 'Mezclando…');
+  // pista de voces para el estudio (sin efectos)
+  const vox = new Float32Array(instr.length);
+  for (const r of rendered) for (let j = 0; j < vox.length; j++) vox[j] += r.data[j] * r.gain * 0.5;
+  // mezcla final
+  const ctx = new OfflineAudioContext(2, instr.length, sr);
+  const master = ctx.createDynamicsCompressor(); master.threshold.value = -4; master.ratio.value = 16; master.attack.value = 0.003; master.release.value = 0.12; master.connect(ctx.destination);
+  const is = ctx.createBufferSource(); is.buffer = instr; const ig = ctx.createGain(); ig.gain.value = 0.78; is.connect(ig).connect(master); is.start();
+  const vbus = ctx.createGain(), hp = ctx.createBiquadFilter(), pres = ctx.createBiquadFilter(), comp = ctx.createDynamicsCompressor(), vg = ctx.createGain();
+  hp.type = 'highpass'; hp.frequency.value = 110; pres.type = 'peaking'; pres.frequency.value = 2900; pres.gain.value = 3; pres.Q.value = 0.8;
+  comp.threshold.value = -20; comp.ratio.value = 3.5; comp.attack.value = 0.005; comp.release.value = 0.15; vg.gain.value = 0.62;
+  vbus.connect(hp).connect(pres).connect(comp).connect(vg).connect(master);
+  const rev = ctx.createConvolver(); rev.buffer = impulse(ctx, 2.4); const rg = ctx.createGain(); rg.gain.value = 0.22; comp.connect(rev).connect(rg).connect(master);
+  const dl = ctx.createDelay(2), fb = ctx.createGain(), dg = ctx.createGain(); dl.delayTime.value = 60 / p.bpm * 0.75; fb.gain.value = 0.22; dg.gain.value = 0.08; comp.connect(dl); dl.connect(fb).connect(dl); dl.connect(dg).connect(master);
+  for (const r of rendered) {
+    const b = ctx.createBuffer(1, r.data.length, sr); b.copyToChannel(r.data, 0);
+    const src = ctx.createBufferSource(), pan = ctx.createStereoPanner(), g = ctx.createGain(); src.buffer = b; pan.pan.value = r.pan; g.gain.value = r.gain;
+    src.connect(g).connect(pan).connect(vbus); src.start();
+  }
+  const out = await ctx.startRendering();
+  const vb = new AudioBuffer({ length: vox.length, sampleRate: sr, numberOfChannels: 1 }); vb.copyToChannel(vox, 0);
+  return { project: p, blob: encodeWav(out, 16), vocal: encodeWav(vb, 16), duration: out.duration, genre: it.genre, voices: { main, second: sec, arrange: arr } };
 }

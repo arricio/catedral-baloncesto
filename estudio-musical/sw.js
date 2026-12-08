@@ -1,9 +1,9 @@
 // Acorde: guarda la aplicación para que funcione sin conexión
-const CACHE = 'acorde-v3';
+const CACHE = 'acorde-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icono.svg', 'icono-192.png',
   'js/app.js', 'js/util.js', 'js/state.js', 'js/engine.js', 'js/instruments.js', 'js/dsp.js', 'js/dsp-worker.js', 'js/generator.js',
   'js/ui-common.js', 'js/ui-song.js', 'js/ui-editor.js', 'js/ui-mixer.js', 'js/ui-assist.js', 'js/ui-audio.js',
-  'js/ui-create.js', 'js/ai.js', 'js/lyrics.js', 'vendor/gradio-client.js', 'icono-512.png'];
+  'js/ui-create.js', 'js/ai.js', 'js/lyrics.js', 'js/singer.js', 'vendor/gradio-client.js', 'icono-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
