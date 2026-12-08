@@ -6,7 +6,7 @@ Aplicación web (móvil y portátil, instalable como app) para crear canciones a
 - **Sencillo**: describe la canción («una salsa alegre sobre la playa, voz femenina») y pulsa **Crear**.
 - **Personalizado**: pega o escribe tu letra (`[verse]`, `[chorus]`, `[bridge]`), o pulsa «✨ Escribir letra por mí»; elige estilo, título y duración.
 - **Motores**:
-  - **☁️ IA con voz**: usa el modelo abierto ACE-Step en Hugging Face (gratis). Canta la letra. Depende de la cuota gratuita del servidor; con un token propio de Hugging Face («🔑 Ajustes de IA») hay más cuota y letras con IA.
+  - **☁️ IA con voz**: usa el modelo abierto ACE-Step en Hugging Face (gratis). Canta la letra. Sin cuentas ni tokens: depende del cupo gratuito del servidor, así que a veces hay cola.
   - **⚡ Rápido**: compone, arregla y mezcla una versión instrumental en el propio dispositivo, sin conexión.
 - **Mis canciones**: biblioteca con portada, reproductor, descarga, «me gusta», nueva versión, ver letra y **Abrir en el estudio** para editarla, hacer un remix o un cover.
 

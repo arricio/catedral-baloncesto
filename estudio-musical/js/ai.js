@@ -44,20 +44,20 @@ export function interpret(prompt, { instrumental = false } = {}) {
 
 // ---------- IA en la nube (ACE-Step en Hugging Face, gratis) ----------
 const SPACE = 'ACE-Music/ACE-Step';
-let clientP = null, clientTok = null;
-async function client(token) {
-  if (!clientP || clientTok !== token) { clientTok = token; clientP = Client.connect(SPACE, { events: ['data', 'status'], ...(token ? { token } : {}) }).catch(e => { clientP = null; throw e; }); }
+let clientP = null;
+async function client() {
+  if (!clientP) clientP = Client.connect(SPACE, { events: ['data', 'status'] }).catch(e => { clientP = null; throw e; });
   return clientP;
 }
 export function friendlyError(e) {
   const t = String(e?.message || e || '');
-  if (/quota|exceeded|ZeroGPU|GPU|rate limit|too many/i.test(t)) return 'Se ha agotado el cupo gratuito de la IA por ahora. Pon tu token de Hugging Face en Ajustes (es gratis) o espera un rato.';
+  if (/quota|exceeded|ZeroGPU|GPU|rate limit|too many/i.test(t)) return 'Se ha agotado el cupo gratuito de la IA por ahora. Espera un rato y vuelve a intentarlo, o hazla sin conexión.';
   if (/sleep|paused|building|not found|404|503|502|fetch|NetworkError|connect|metadata/i.test(t)) return 'El servidor de IA no está disponible ahora mismo (puede estar arrancando). Inténtalo en unos minutos.';
   return t || 'Error desconocido de la IA';
 }
 
-export async function cloudSong({ tags, lyrics, duration, token, onProgress, signal }) {
-  const c = await client(token);
+export async function cloudSong({ tags, lyrics, duration, onProgress, signal }) {
+  const c = await client();
   const api = await c.view_api().catch(() => null);
   let endpoint = '/__call__';
   if (api?.named_endpoints) {
@@ -77,7 +77,7 @@ export async function cloudSong({ tags, lyrics, duration, token, onProgress, sig
         const pd = msg.progress_data?.find(d => d.progress != null || d.length); if (pd) { sim = Math.max(sim, pd.progress ?? (pd.index + 1) / pd.length); onProgress?.(sim, 'Componiendo…'); }
       } else if (msg.type === 'data') {
         const f = findFile(msg.data); if (!f) throw new Error('La IA no devolvió audio');
-        const res = await fetch(f.url, token ? { headers: { Authorization: 'Bearer ' + token } } : {});
+        const res = await fetch(f.url);
         if (!res.ok) throw new Error('No se pudo descargar la canción');
         onProgress?.(1, 'Lista'); return await res.blob();
       }

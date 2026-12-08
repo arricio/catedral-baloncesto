@@ -1,4 +1,4 @@
-// Letras: generador propio en español (sin conexión) y, si hay token, IA de texto de Hugging Face
+// Letras: generador propio en español, gratuito y sin conexión
 import { rng } from './util.js';
 
 const T = {
@@ -124,23 +124,4 @@ export function localLyrics(prompt, seed = Date.now()) {
   const vs = [...th.verse].sort(() => r() - 0.5), ch = r.pick(th.chorus), br = r.pick(th.bridge);
   const out = ['[verse]', ...vs[0], '', '[chorus]', ...ch, '', '[verse]', ...(vs[1] || vs[0]), '', '[chorus]', ...ch, '', '[bridge]', ...br, '', '[chorus]', ...ch];
   return { title: r.pick(th.titles), lyrics: out.join('\n') };
-}
-
-// IA de texto (opcional, con el token de Hugging Face del usuario)
-export async function aiLyrics(prompt, token) {
-  const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({
-      model: 'Qwen/Qwen2.5-72B-Instruct', max_tokens: 700, temperature: 0.9,
-      messages: [
-        { role: 'system', content: 'Eres un letrista profesional de canciones en español de España. Escribes letras originales, con rima y métrica cantable. Responde SOLO con: una primera línea "Título: ..." y después la letra usando las etiquetas [verse], [chorus] y [bridge] en líneas propias. Estructura: [verse], [chorus], [verse], [chorus], [bridge], [chorus]. Sin comentarios.' },
-        { role: 'user', content: 'Escribe la letra de esta canción: ' + prompt },
-      ],
-    }),
-  });
-  if (!res.ok) throw new Error('La IA de letras no respondió (' + res.status + ')');
-  const txt = (await res.json()).choices?.[0]?.message?.content || '';
-  const m = txt.match(/T[íi]tulo:\s*(.+)/i), lyrics = txt.replace(/T[íi]tulo:.*\n?/i, '').trim();
-  if (!/\[(verse|chorus)\]/i.test(lyrics)) throw new Error('Respuesta de letra no válida');
-  return { title: (m?.[1] || '').replace(/["«»*]/g, '').trim() || 'Canción', lyrics };
 }

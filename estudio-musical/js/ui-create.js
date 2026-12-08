@@ -3,7 +3,7 @@ import { h, toast, uid, fmtTime, download, safeName, rng, deepClone } from './ut
 import { DB, newProject } from './state.js';
 import { GENRES } from './generator.js';
 import { interpret, cloudSong, localSong, friendlyError } from './ai.js';
-import { localLyrics, aiLyrics } from './lyrics.js';
+import { localLyrics } from './lyrics.js';
 import { menu, confirmBox, promptBox, modal } from './ui-common.js';
 
 let app, root, listEl;
@@ -14,9 +14,8 @@ const f = {
   prompt: '', title: '', lyrics: '', style: '', instrumental: false, duration: 90, versions: 1,
 };
 let songs = [];
-export const hfToken = () => localStorage.getItem('acorde-hf-token') || '';
 
-export async function initCreate(a) { app = a; root = document.getElementById('view-create'); songs = await DB.listSongs().catch(() => []); for (const s of songs) if (s.status === 'gen') { s.status = 'err'; s.err = 'Se interrumpió al cerrar la aplicación.'; } }
+export async function initCreate(a) { app = a; localStorage.removeItem('acorde-hf-token'); root = document.getElementById('view-create'); songs = await DB.listSongs().catch(() => []); for (const s of songs) if (s.status === 'gen') { s.status = 'err'; s.err = 'Se interrumpió al cerrar la aplicación.'; } }
 
 const EXAMPLES = [
   'Una salsa alegre sobre bailar en la playa, con voz femenina y mucho metal',
@@ -59,10 +58,9 @@ export function renderCreate() {
     h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: f.instrumental, onchange: e => { f.instrumental = e.target.checked; if (f.mode === 'custom') renderCreate(); } }), h('span', {}), 'Instrumental (sin voz)'),
     h('label', { class: 'mini' }, 'Duración ', h('select', { onchange: e => (f.duration = +e.target.value) }, ...[[30, '30 s'], [60, '1 min'], [90, '1:30'], [120, '2 min'], [180, '3 min'], [240, '4 min']].map(([v, l]) => h('option', { value: v, selected: v === f.duration }, l))))));
   panel.append(h('div', { class: 'engine' },
-    h('button', { class: 'eng' + (f.engine === 'cloud' ? ' on' : ''), onclick: () => { f.engine = 'cloud'; localStorage.setItem('acorde-motor', 'cloud'); renderCreate(); } }, h('b', {}, '☁️ IA con voz'), h('small', {}, 'Canta tu letra · necesita internet')),
-    h('button', { class: 'eng' + (f.engine === 'local' ? ' on' : ''), onclick: () => { f.engine = 'local'; localStorage.setItem('acorde-motor', 'local'); renderCreate(); } }, h('b', {}, '⚡ Rápido'), h('small', {}, 'Instrumental · sin conexión'))));
-  panel.append(h('div', { class: 'crow' }, h('label', { class: 'mini' }, 'Versiones ', h('select', { onchange: e => (f.versions = +e.target.value) }, ...[1, 2].map(n => h('option', { value: n, selected: n === f.versions }, n)))),
-    h('button', { class: 'linkbtn', onclick: () => app.settingsDialog() }, hfToken() ? '🔑 Token de IA activo' : '🔑 Ajustes de IA')));
+    h('button', { class: 'eng' + (f.engine === 'cloud' ? ' on' : ''), onclick: () => { f.engine = 'cloud'; localStorage.setItem('acorde-motor', 'cloud'); renderCreate(); } }, h('b', {}, '☁️ IA con voz'), h('small', {}, 'Gratis · canta tu letra · con internet')),
+    h('button', { class: 'eng' + (f.engine === 'local' ? ' on' : ''), onclick: () => { f.engine = 'local'; localStorage.setItem('acorde-motor', 'local'); renderCreate(); } }, h('b', {}, '⚡ Rápido'), h('small', {}, 'Gratis · instrumental · sin conexión'))));
+  panel.append(h('div', { class: 'crow' }, h('label', { class: 'mini' }, 'Versiones ', h('select', { onchange: e => (f.versions = +e.target.value) }, ...[1, 2].map(n => h('option', { value: n, selected: n === f.versions }, n))))));
   panel.append(h('button', { class: 'btn primary big create-btn', onclick: () => create() }, '🎵 Crear'));
 
   listEl = h('div', { class: 'songs' });
@@ -72,8 +70,6 @@ export function renderCreate() {
 }
 
 async function writeLyrics(prompt) {
-  const tok = hfToken();
-  if (tok) { try { return await aiLyrics(prompt, tok); } catch (e) { console.warn(e); toast('La IA de letras no respondió; uso el generador propio.'); } }
   return localLyrics(prompt, Date.now());
 }
 
@@ -167,7 +163,7 @@ async function run(s, engine) {
   try {
     if (engine === 'cloud') {
       upd(0.03, 'Conectando con la IA…');
-      const blob = await cloudSong({ tags: s.tags + (s.instrumental ? ', instrumental' : ''), lyrics: s.instrumental ? '[instrumental]' : s.lyrics, duration: s.duration, token: hfToken(), onProgress: upd, signal: ctrl.signal });
+      const blob = await cloudSong({ tags: s.tags + (s.instrumental ? ', instrumental' : ''), lyrics: s.instrumental ? '[instrumental]' : s.lyrics, duration: s.duration, onProgress: upd, signal: ctrl.signal });
       s.blob = blob; s.dur = await durationOf(blob);
     } else {
       upd(0.3, 'Componiendo y mezclando…');

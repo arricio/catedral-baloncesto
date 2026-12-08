@@ -1,5 +1,5 @@
 // Acorde: guarda la aplicación para que funcione sin conexión
-const CACHE = 'acorde-v2';
+const CACHE = 'acorde-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icono.svg', 'icono-192.png',
   'js/app.js', 'js/util.js', 'js/state.js', 'js/engine.js', 'js/instruments.js', 'js/dsp.js', 'js/dsp-worker.js', 'js/generator.js',
   'js/ui-common.js', 'js/ui-song.js', 'js/ui-editor.js', 'js/ui-mixer.js', 'js/ui-assist.js', 'js/ui-audio.js',

@@ -10,7 +10,7 @@ import { initMixer, renderMixer, tickMixer } from './ui-mixer.js';
 import { initAssist, renderAssist } from './ui-assist.js';
 import { initAudio, renderAudio, focusAsset } from './ui-audio.js';
 import { DRUM_ROWS } from './instruments.js';
-import { initCreate, renderCreate, makePlayer, hfToken } from './ui-create.js';
+import { initCreate, renderCreate, makePlayer } from './ui-create.js';
 
 const store = new Store(), engine = new Engine(store);
 const RENDER = { create: renderCreate, song: renderSong, editor: renderEditor, mixer: renderMixer, assist: renderAssist, audio: renderAudio };
@@ -20,7 +20,7 @@ let view = 'create';
 
 const app = {
   store, engine,
-  setView, selectTrack, settingsDialog, openEditor, addTrack, pickAudioFile, importFile, placeAudio, recordToggle, refreshTransport, openProject,
+  setView, selectTrack, openEditor, addTrack, pickAudioFile, importFile, placeAudio, recordToggle, refreshTransport, openProject,
   peaks(id, n) { const k = id + ':' + n; if (!peakCache.has(k)) { const b = store.assets.get(id); peakCache.set(k, b ? calcPeaks(b, n) : new Float32Array(n)); } return peakCache.get(k); },
 };
 window.acorde = app; // útil para depurar
@@ -403,24 +403,6 @@ function welcome(hasProjects) {
       hasProjects ? h('button', { class: 'wcard', onclick: () => { close(); projectsDialog(); } }, h('span', { class: 'em' }, '📁'), h('b', {}, 'Abrir un proyecto'), h('small', {}, 'Continúa donde lo dejaste.')) : null),
     h('p', { class: 'muted small', style: { marginTop: '14px' } }, 'Consejo: pulsa ? arriba a la derecha para ver la guía y los atajos.'),
   ], { wide: true });
-}
-
-function settingsDialog() {
-  const inp = h('input', { type: 'password', value: hfToken(), placeholder: 'hf_…', autocomplete: 'off', spellcheck: 'false', style: { width: '100%' } });
-  modal(close => [
-    h('button', { class: 'ibtn close', onclick: close, 'aria-label': 'Cerrar' }, '×'),
-    h('h2', {}, '🔑 Ajustes de IA'),
-    h('p', { class: 'sub' }, 'La creación con voz usa el modelo abierto ACE-Step en Hugging Face, gratis. Sin token funciona, pero con cuota limitada y a veces con cola. Con tu propio token gratuito tendrás más cuota y letras escritas por IA.'),
-    h('ol', { class: 'steps' },
-      h('li', {}, 'Crea una cuenta gratis en huggingface.co.'),
-      h('li', {}, 'Ve a Settings → Access Tokens y crea un token de tipo «Read».'),
-      h('li', {}, 'Pégalo aquí. Solo se guarda en este dispositivo.')),
-    inp,
-    h('div', { class: 'actions' },
-      h('a', { class: 'btn', href: 'https://huggingface.co/settings/tokens', target: '_blank', rel: 'noopener' }, 'Abrir Hugging Face'),
-      h('button', { class: 'btn', onclick: () => { localStorage.removeItem('acorde-hf-token'); close(); toast('Token borrado'); renderCreate(); } }, 'Quitar'),
-      h('button', { class: 'btn primary', onclick: () => { const v = inp.value.trim(); if (v) localStorage.setItem('acorde-hf-token', v); else localStorage.removeItem('acorde-hf-token'); close(); toast(v ? 'Token guardado' : 'Sin token'); renderCreate(); } }, 'Guardar')),
-  ]);
 }
 
 // ---------------- arranque ----------------
